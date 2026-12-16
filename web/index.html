@@ -86,6 +86,11 @@ header.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;margin-b
 .add input{flex:1;min-width:0;border:1px solid var(--line);background:var(--card);border-radius:9px;padding:9px 12px}
 .add input::placeholder{color:var(--muted)}
 .add select{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:0 8px}
+.search{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:6px 10px;width:220px;min-width:0}
+.search::placeholder{color:var(--muted)}
+@media (max-width:700px){header.top .search{order:4;width:100%}}
+a.lnk{color:var(--accent);text-decoration:underline;cursor:pointer;overflow-wrap:anywhere}
+.elinks{display:flex;flex-direction:column;gap:4px}
 .btn{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 14px;font-weight:600}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .btn.danger{color:var(--overdue);border-color:var(--overdue)}
@@ -286,6 +291,7 @@ button.pchip{cursor:pointer}
       <button id="v-people" aria-pressed="true">By person</button>
       <button id="v-board" aria-pressed="false">By priority</button>
     </div>
+    <input class="search" id="search" type="search" placeholder="Search items" aria-label="Search items" autocomplete="off">
     <span class="syncpill wide" id="syncpill" title="Sync status"><i></i><span>Starting…</span></span>
     <div class="wide" style="display:flex;gap:8px;flex-wrap:wrap"><button class="iconbtn" id="settings-btn" type="button" title="Settings" aria-label="Settings">⚙</button><button class="btn" id="import-btn" type="button" title="Paste items someone sent you">⇩ Import</button><button class="btn" id="send-all" type="button" title="Send all tiles">✉ Send board</button></div>
   </header>
@@ -315,7 +321,8 @@ button.pchip{cursor:pointer}
         <div class="opts" id="e-fuq"></div></div></div>
     <div class="field"><span class="l">Status</span><div class="opts" id="e-status"></div></div>
     <div class="field"><span class="l">Priority</span><div class="opts" id="e-col"></div></div>
-    <div class="field"><label for="e-notes">Notes</label><textarea id="e-notes" rows="5" placeholder="Context, what was agreed, next step…"></textarea></div>
+    <div class="field"><label for="e-notes">Notes</label><textarea id="e-notes" rows="5" placeholder="Context, what was agreed, next step…"></textarea>
+      <div class="meta-line elinks" id="e-links" hidden></div></div>
     <div class="meta-line" id="e-meta"></div>
     <div class="actions">
       <button class="btn danger" id="e-del" type="button">Delete</button>
@@ -589,6 +596,15 @@ function fuInfo(t){
   return{cls:"",txt:nice(t.followUp),n};
 }
 const hue=s=>{let h=0;for(const c of String(s).toUpperCase())h=(h*31+c.charCodeAt(0))%360;return h};
+// Web links in titles and notes: shown as links that open in the browser.
+const URLRE=/\bhttps?:\/\/[^\s<>"']*[^\s<>"'.,;:!?)\]]/g;
+const lnk=u=>`<a class="lnk" href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`;
+function linkify(s){s=String(s??"");let out="",i=0;for(const m of s.matchAll(URLRE)){out+=esc(s.slice(i,m.index))+lnk(m[0]);i=m.index+m[0].length}return out+esc(s.slice(i))}
+function openLink(u){
+  if(!/^https?:\/\//i.test(u))return;
+  if(window.AndroidBridge&&window.AndroidBridge.openUrl){try{window.AndroidBridge.openUrl(u);return}catch(_){}}
+  window.open(u,"_blank","noopener");
+}
 const chip=(p,extra="")=>`<span class="pchip" style="--h:${hue(p)}" ${extra}>${esc(p)}</span>`;
 
 // --- state ---
@@ -597,7 +613,7 @@ let tileMap=new Map();
 let order=[], shownKeys=[], allKeys=[], layoutDoc=null, groupsCol=null, groupDocs=new Map();
 const mkey=a=>[...(a||[])].sort((x,y)=>x.localeCompare(y)).join("+");
 const groupFor=k=>{for(const [id,g] of groupDocs) if(mkey(g.members)===k) return {id,...g}; return null};
-let view="people", personFilter=null, statFilter=null, showDone=new Set();
+let view="people", personFilter=null, statFilter=null, searchQ="", showDone=new Set();
 let db=null, tasksCol=null, peopleCol=null, canWrite=true;
 try{const v=localStorage.getItem("fub.view");if(v==="people"||v==="board")view=v}catch(e){}
 
@@ -615,6 +631,7 @@ const openTasks=()=>[...tasks.values()].filter(t=>t.status!=="done");
 
 function matches(t){
   if(personFilter && !(t.people||[]).includes(personFilter)) return false;
+  if(searchQ){const h=((t.title||"")+"\n"+(t.notes||"")+"\n"+(t.people||[]).join(" ")).toLowerCase();if(!searchQ.split(/\s+/).every(w=>h.includes(w)))return false}
   if(statFilter){
     const f=fuInfo(t);
     if(statFilter==="due"||statFilter==="overdue"||statFilter==="today") return f&&f.n<=0;
@@ -658,8 +675,8 @@ function cardHTML(t,opts={}){
     :isDue?"":`<button type="button" class="donebtn" data-actdone title="Mark done">✓ Done</button>`;
   return `<div class="${cls}" data-id="${esc(t.id)}" draggable="${opts.drag?"true":"false"}" tabindex="0" role="button" aria-label="Edit: ${esc(t.title)}">
     ${rowInner?`<div class="row">${rowInner}</div>`:""}
-    <div class="title">${esc(t.title)}</div>
-    ${t.notes?`<div class="notes">${esc(t.notes)}</div>`:""}
+    <div class="title">${linkify(t.title)}</div>
+    ${t.notes?`<div class="notes">${linkify(t.notes)}</div>`:""}
     <div class="foot">${fu}${quick}${doneBtn}</div>
     ${act}
   </div>`;
@@ -683,7 +700,7 @@ function render(){
     const n=o.filter(t=>(t.people||[]).includes(p.initials)).length;
     if(!n&&personFilter!==p.initials)return "";
     return `<button class="pchip" style="--h:${hue(p.initials)}" data-person="${esc(p.initials)}" aria-pressed="${personFilter===p.initials}" title="${esc(p.name||p.initials)}">${esc(p.initials)}<span class="n">${n}</span></button>`;
-  }).join("")+`<button class="newgroup" data-newgroup>+ Group</button>`+((personFilter||statFilter)?`<button class="clear" data-clear>Clear filters</button>`:"");
+  }).join("")+`<button class="newgroup" data-newgroup>+ Group</button>`+((personFilter||statFilter||searchQ)?`<button class="clear" data-clear>Clear filters</button>`:"");
   $("#v-board").setAttribute("aria-pressed",view==="board");
   $("#v-people").setAttribute("aria-pressed",view==="people");
   const main=$("#main");
@@ -707,7 +724,7 @@ function render(){
         hint:"",all,keep:!!g});
     }
     if(!personFilter) groups.push({key:"p:",pk:"",title:"My own items",members:[],cls:"",head:`<span class="nm">Me / unassigned</span>`,hint:"",all:[...tasks.values()].filter(t=>!(t.people||[]).length&&matches(t)),keep:true});
-    groups=statFilter==="done"?groups.filter(g=>g.all.length):groups.filter(g=>g.keep||g.all.some(t=>t.status!=="done"));
+    groups=statFilter==="done"?groups.filter(g=>g.all.length):groups.filter(g=>(g.keep&&!searchQ)||g.all.some(t=>t.status!=="done"));
     tileMap=new Map(groups.map(g=>[g.pk,{title:g.title,all:g.all}]));
     allKeys=groups.map(g=>g.pk);
     const ord=fullOrder(); groups.sort((a,b)=>ord.indexOf(a.pk)-ord.indexOf(b.pk));
@@ -936,6 +953,7 @@ $("#addform").addEventListener("submit",async e=>{
 // --- interactions ---
 document.addEventListener("click",e=>{
   const el=e.target;
+  const a=el.closest&&el.closest("a.lnk"); if(a){e.preventDefault();openLink(a.href);return}
   if(el.closest("#v-board")){view="board";try{localStorage.setItem("fub.view",view)}catch(_){}render();return}
   if(el.closest("#v-people")){view="people";try{localStorage.setItem("fub.view",view)}catch(_){}render();return}
   if(el.closest("[data-newgroup]")){openGroup(null);return}
@@ -944,7 +962,7 @@ document.addEventListener("click",e=>{
   const mv=el.closest("[data-mv]"); if(mv){nudgeTile(mv.dataset.pk,mv.dataset.mv);return}
   const st=el.closest("[data-stat]"); if(st){statFilter=statFilter===st.dataset.stat?null:st.dataset.stat;render();return}
   const pp=el.closest("#peoplebar [data-person], #main [data-person]"); if(pp){personFilter=personFilter===pp.dataset.person?null:pp.dataset.person;render();return}
-  if(el.closest("[data-clear]")){personFilter=null;statFilter=null;render();return}
+  if(el.closest("[data-clear]")){personFilter=null;statFilter=null;searchQ="";$("#search").value="";render();return}
   const sd=el.closest("[data-showdone]"); if(sd){const c=sd.dataset.showdone;showDone.has(c)?showDone.delete(c):showDone.add(c);render();return}
   const card=el.closest("#main .card"); if(!card)return;
   const t=tasks.get(card.dataset.id); if(!t)return;
@@ -983,7 +1001,11 @@ document.addEventListener("change",e=>{
   const inp=e.target; if(!inp.matches||!inp.matches("input[data-pickfor]")||!inp.value)return;
   const t=tasks.get(inp.dataset.pickfor); if(t)setNext(t,inp.value);
 });
+// search: filters the board as you type; Esc clears. Ctrl+F jumps here in the desktop app.
+$("#search").addEventListener("input",e=>{searchQ=e.target.value.trim().toLowerCase();render()});
+$("#search").addEventListener("keydown",e=>{if(e.key==="Escape"&&e.target.value){e.stopPropagation();e.target.value="";searchQ="";render()}});
 document.addEventListener("keydown",e=>{
+  if(window.desktop&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="f"&&$("#scrim").hidden){e.preventDefault();$("#search").focus();$("#search").select();return}
   if(e.key==="Escape"&&!$("#scrim").hidden){closeEditor();return}
   if(e.key==="Enter"&&e.target.matches&&e.target.matches("#main .card")){openEditor(e.target.dataset.id)}
 });
@@ -1035,7 +1057,7 @@ function openEditor(id){
   ed={...t,people:[...(t.people||[])]};
   delArmed=false; $("#e-del").classList.remove("armed"); $("#e-del").textContent="Delete";
   $("#e-title").value=ed.title; $("#e-notes").value=ed.notes||""; $("#e-fu").value=ed.followUp||"";
-  drawEditor(); $("#scrim").hidden=false; setTimeout(()=>$("#e-title").focus(),30);
+  drawLinks(); drawEditor(); $("#scrim").hidden=false; setTimeout(()=>$("#e-title").focus(),30);
 }
 function drawEditor(){
   const ppl=allPeople().map(p=>p.initials); for(const p of ed.people) if(!ppl.includes(p)) ppl.push(p);
@@ -1049,6 +1071,13 @@ function drawEditor(){
   $("#e-meta").textContent="Added "+(ed.created?nice(ed.created.slice(0,10)):"—")+(age>0?" · on the list "+age+" day"+(age>1?"s":""):"")+(ed.completedAt?" · done "+nice(ed.completedAt.slice(0,10)):"")
     +((ed.log||[]).length?"\nHistory: "+ed.log.slice(-6).map(l=>nice(l.d)+" "+l.a+(l.next?" → "+nice(l.next):"")).join("; "):"");
 }
+// Links in the item or notes, listed under the notes so they can be clicked while editing.
+function drawLinks(){
+  const urls=[...new Set(($("#e-title").value+"\n"+$("#e-notes").value).match(URLRE)||[])];
+  $("#e-links").hidden=!urls.length; $("#e-links").innerHTML=urls.map(lnk).join("");
+}
+$("#e-title").addEventListener("input",drawLinks);
+$("#e-notes").addEventListener("input",drawLinks);
 function closeEditor(){ $("#scrim").hidden=true; ed=null; }
 $("#scrim").addEventListener("click",e=>{
   if(e.target===$("#scrim")){closeEditor();return}
