@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Menu, net } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, Menu, net, clipboard } = require("electron");
 const path = require("path");
 const fs = require("fs");
 let autoUpdater = null;
@@ -66,6 +66,23 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^(mailto:|https?:)/i.test(url)) shell.openExternal(url);
     return { action: "deny" };
+  });
+  // Right-click menu: spelling suggestions on an underlined word, links, and cut/copy/paste.
+  win.webContents.on("context-menu", (_e, p) => {
+    const items = [];
+    if (p.misspelledWord) {
+      for (const s of p.dictionarySuggestions.slice(0, 6)) items.push({ label: s, click: () => win.webContents.replaceMisspelling(s) });
+      if (!p.dictionarySuggestions.length) items.push({ label: "No suggestions", enabled: false });
+      items.push({ label: "Add to dictionary", click: () => win.webContents.session.addWordToSpellCheckerDictionary(p.misspelledWord) });
+      items.push({ type: "separator" });
+    }
+    if (/^https?:/i.test(p.linkURL || "")) {
+      items.push({ label: "Open link", click: () => shell.openExternal(p.linkURL) }, { label: "Copy link", click: () => clipboard.writeText(p.linkURL) }, { type: "separator" });
+    }
+    if (p.isEditable) items.push({ role: "cut", enabled: p.editFlags.canCut }, { role: "copy", enabled: p.editFlags.canCopy }, { role: "paste", enabled: p.editFlags.canPaste }, { type: "separator" }, { role: "selectAll" });
+    else if (p.selectionText) items.push({ role: "copy" });
+    while (items.length && items[items.length - 1].type === "separator") items.pop();
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
   win.webContents.on("will-navigate", (e, url) => {
     if (!url.startsWith("file:")) { e.preventDefault(); if (/^(mailto:|https?:)/i.test(url)) shell.openExternal(url); }
