@@ -1,6 +1,9 @@
 package com.ryanvanveen.followupboard;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -57,6 +60,43 @@ final class Http {
         } catch (Exception e) {
             return new Result(0, "");
         }
+    }
+
+    interface Progress { void at(int percent); }
+
+    /** Saves a file, following GitHub's redirects. Throws if it doesn't arrive complete. */
+    static void download(String url, File to, Progress progress) throws IOException {
+        URL u = new URL(url);
+        for (int hop = 0; hop < 6; hop++) {
+            HttpURLConnection c = (HttpURLConnection) u.openConnection();
+            try {
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                c.setRequestProperty("User-Agent", "FollowUpBoard-Android");
+                int code = c.getResponseCode();
+                String loc = c.getHeaderField("Location");
+                if (code >= 300 && code < 400 && loc != null) { u = new URL(u, loc); continue; }
+                if (code != 200) throw new IOException("download failed (" + code + ")");
+                long total = c.getContentLengthLong(), done = 0;
+                int last = 0;
+                try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(to)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        done += n;
+                        int pct = total > 0 ? (int) (done * 100 / total) : 0;
+                        if (pct >= last + 5) { last = pct; progress.at(pct); }
+                    }
+                }
+                if (total > 0 && done != total) throw new IOException("the download was cut off");
+                return;
+            } finally {
+                c.disconnect();
+            }
+        }
+        throw new IOException("download failed");
     }
 
     private Http() { }

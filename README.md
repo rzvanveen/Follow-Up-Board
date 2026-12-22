@@ -50,7 +50,11 @@ The Windows app finds the board saved by the earlier offline version. Go to **Im
 
 ## Updating later
 
-Upload the changed files to the same repository. GitHub builds a new release. Install the new APK and setup file over the old ones, and your data stays in the sheet.
+Upload the changed files to the same repository. GitHub builds a new release in about 5 minutes, and both apps offer it when they next check (when opened, then about hourly).
+
+- **Phone:** tap **Update app**. It downloads the update and opens Android's installer. The first time, Android asks you to allow "Install unknown apps" for Follow-Up Board.
+- **Windows:** the update downloads by itself. Click **Restart to update**, or just close the app.
+- **Settings > App** shows your version, what's new, and a **Check for updates** button. "What's new" is the commit message.
 
 If `Code.gs` changes, paste the new version into Apps Script. Then use **Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy**. The URL stays the same.
 

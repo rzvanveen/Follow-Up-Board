@@ -83,15 +83,28 @@ jobs:
           path: out
           merge-multiple: true
 
+      # The apps show the "What's new" part (up to the --- line), so keep that layout.
+      - name: Write the release notes
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          {
+            echo "**What's new**"
+            echo
+            printf '%s\n' "${MESSAGE:-Rebuilt, no changes.}" | grep -v '^Co-Authored-By:' || true
+            echo
+            echo "---"
+            echo "**Phone:** download Follow-Up-Board.apk on your Android phone and open it to install or update."
+            echo "**Windows:** download Follow-Up-Board-Setup.exe and run it."
+            echo "Once installed, both apps offer newer versions themselves."
+          } > notes.md
+
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v2.0.${{ github.run_number }}
           name: Follow-Up Board build ${{ github.run_number }}
           make_latest: true
-          body: |
-            **Phone:** download Follow-Up-Board.apk on your Android phone and open it to install or update.
-            **Windows:** download Follow-Up-Board-Setup.exe and run it.
-            Once installed, both apps let you know about newer builds themselves.
+          body_path: notes.md
           files: |
             out/Follow-Up-Board.apk
             out/Follow-Up-Board-Setup.exe

@@ -33,18 +33,35 @@ ipcMain.handle("legacy:load", () => readJSON(path.join(dataDir(), "board.json"),
 
 ipcMain.on("app:version", (e) => { e.returnValue = app.getVersion(); });
 ipcMain.on("update:install", () => { if (autoUpdater) autoUpdater.quitAndInstall(true, true); });
+ipcMain.on("update:check", () => checkForUpdate());
+ipcMain.handle("update:state", () => upd);
 
-// Updates: GitHub releases are checked at start and every 4 hours. A new version downloads
-// quietly, installs when the app closes, or right away from the "Restart to update" button.
+// Updates: GitHub releases are checked at start, every hour, and from "Check for updates" in Settings.
+// A new version downloads quietly, installs when the app closes, or right away from "Restart to update".
+let upd = { state: "" }; // last thing told to the page: checking, none, progress, ready, error or off
+function tellUpdate(s) {
+  // Once a version is ready it stays offered, unless a newer one starts downloading.
+  if (upd.state === "ready" && s.state !== "ready" && !(s.state === "progress" && s.version !== upd.version)) return;
+  upd = s;
+  if (win && !win.isDestroyed()) win.webContents.send("update:state", s);
+}
+function checkForUpdate() {
+  if (!autoUpdater || !app.isPackaged) { tellUpdate({ state: "off" }); return; }
+  autoUpdater.checkForUpdates().catch(() => {}); // failures arrive through the "error" event
+}
 function startUpdates() {
-  if (!autoUpdater || !app.isPackaged) return;
-  autoUpdater.autoDownload = true;
-  autoUpdater.autoInstallOnAppQuit = true;
-  autoUpdater.on("update-downloaded", (info) => { if (win) win.webContents.send("update:ready", { ready: true, version: info && info.version }); });
-  autoUpdater.on("error", () => {});
-  const check = () => autoUpdater.checkForUpdates().catch(() => {});
-  check();
-  setInterval(check, 4 * 60 * 60 * 1000);
+  if (autoUpdater && app.isPackaged) {
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.on("checking-for-update", () => tellUpdate({ state: "checking" }));
+    autoUpdater.on("update-not-available", () => tellUpdate({ state: "none" }));
+    autoUpdater.on("update-available", (i) => tellUpdate({ state: "progress", version: i.version, detail: "0" }));
+    autoUpdater.on("download-progress", (p) => { if (upd.state === "progress") tellUpdate({ ...upd, detail: String(Math.round(p.percent)) }); });
+    autoUpdater.on("update-downloaded", (i) => tellUpdate({ state: "ready", version: i.version }));
+    autoUpdater.on("error", (e) => tellUpdate({ state: "error", detail: /net::|ENOTFOUND|ETIMEDOUT|ECONN/.test(String(e)) ? "no connection" : "GitHub didn't answer as expected" }));
+    setInterval(checkForUpdate, 60 * 60 * 1000);
+  }
+  checkForUpdate();
 }
 
 let win;

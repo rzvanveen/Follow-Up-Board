@@ -221,6 +221,8 @@ button.pchip{cursor:pointer}
 .banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:var(--overdue-soft);color:var(--overdue);border-radius:10px;padding:10px 14px;margin-bottom:12px;font-weight:600}
 .banner button{margin-left:auto}
 .banner.upd{background:var(--accent-soft);color:var(--accent)}
+#upd-notes{margin-bottom:12px}#upd-notes-text{margin:4px 0 0;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
+#upd-go:disabled,#upd-check:disabled{opacity:.7;cursor:default}
 .timegrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .check-line{display:flex;gap:8px;align-items:center;font-weight:600}
 @media (max-width:600px){.summary{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}.stat{flex:none}.add select{max-width:120px}}
@@ -418,7 +420,12 @@ button.pchip{cursor:pointer}
       <p class="meta-line" id="set-notify-note"></p>
       <button class="btn" id="set-test" type="button">Send a test notification</button>
     </div>
-    <p class="meta-line" id="set-version"></p>
+    <div id="set-app" hidden>
+      <h3 style="margin:10px 0 8px">App</h3>
+      <p class="meta-line" id="set-version" aria-live="polite"></p>
+      <div id="upd-notes" hidden><b>What's new</b><p id="upd-notes-text"></p></div>
+      <button class="btn" id="upd-check" type="button">Check for updates</button>
+    </div>
     <div class="actions">
       <button class="btn" id="set-cancel" type="button">Cancel</button>
       <span class="sp"></span>
@@ -1432,23 +1439,77 @@ document.addEventListener("click",()=>{if(!$("#menu").hidden)closeMenu()});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#menu").hidden)closeMenu()});
 
 // --- app updates ---
-// Android asks GitHub for a newer build; Windows downloads it in the background and installs on restart.
-let updAction=null;
-window.__updateAvailable=info=>{
-  if(!info)return;
-  if(info.ready){ $("#upd-text").textContent="An update has been downloaded."; $("#upd-go").textContent="Restart to update"; updAction=()=>window.desktop.installUpdate(); }
-  else { $("#upd-text").textContent="A new version ("+(info.version||"update")+") is available."; $("#upd-go").textContent="Download update"; updAction=()=>window.AndroidBridge.openUrl(info.url); }
-  $("#upd").hidden=false;
-};
-$("#upd-go").addEventListener("click",()=>{ if(updAction) updAction(); if(window.AndroidBridge) toast("When the download finishes, tap it to install."); });
+// Every push to GitHub publishes a new numbered release. The phone downloads it when asked and opens Android's
+// installer; Windows downloads it in the background and installs it on restart.
+const RELEASES="https://api.github.com/repos/rzvanveen/Follow-Up-Board/releases/";
+const PHONE=window.AndroidBridge||null, PC=!PHONE&&window.desktop&&window.desktop.checkUpdate?window.desktop:null;
+const U={version:"",notes:"",url:"",checking:false,checkedAt:0,err:"",state:"",detail:""};
+const buildNo=v=>parseInt(String(v||"").split(".").pop(),10)||0; // 2.0.15 -> 15
+const updReady=()=>PC?U.state==="ready"||U.state==="restarting":!!(PHONE&&U.url&&buildNo(U.version)>buildNo(appVersion()));
+const updBusy=()=>["progress","installing","permission","restarting"].includes(U.state);
+async function fetchRelease(path){
+  const r=await fetch(RELEASES+path,{headers:{Accept:"application/vnd.github+json"},cache:"no-store"});
+  if(!r.ok)throw new Error("GitHub replied "+r.status);
+  const j=await r.json(), apk=(j.assets||[]).find(a=>/\.apk$/i.test(a.name)), m=String(j.body||"").replace(/\r/g,"").match(/\*\*What's new\*\*\n+([\s\S]*?)\n+---/);
+  return {version:String(j.tag_name||"").replace(/^v/,""),url:apk?apk.browser_download_url:"",notes:m?m[1].trim():""};
+}
+async function checkUpdate(force){
+  if(!(PHONE||PC)||U.checking||updBusy())return;
+  if(!force&&Date.now()-U.checkedAt<36e5)return; // at most hourly unless asked
+  if(PC){U.checkedAt=Date.now();PC.checkUpdate();return} // answers through onUpdate
+  U.checking=true;U.err="";drawUpd();
+  try{Object.assign(U,await fetchRelease("latest"));U.checkedAt=Date.now()}
+  catch(e){U.err=navigator.onLine===false||e instanceof TypeError?"no connection":e.message||"error"}
+  U.checking=false;drawUpd();
+}
+function startUpdate(){
+  if(!updReady()||updBusy())return;
+  if(PC){U.state="restarting";drawUpd();PC.installUpdate();return}
+  U.state="progress";U.detail="0";drawUpd();PHONE.installUpdate(U.url);
+}
+// The Android app reports here while it downloads and installs.
+window.__updateStatus=(s,d)=>{U.state=s;U.detail=d||"";drawUpd();if(s==="error")toast("Update failed: "+U.detail)};
+// The Windows app reports here: checking, none, progress, ready, error or off.
+function pcUpdate(s){
+  U.checking=s.state==="checking"; U.err=s.state==="error"?s.detail||"error":"";
+  U.state=["progress","ready","off"].includes(s.state)?s.state:""; U.detail=s.detail||"";
+  if(s.state==="none")U.version=appVersion();
+  if(s.version&&s.version!==U.version){U.version=s.version;U.notes="";fetchRelease("tags/v"+encodeURIComponent(s.version)).then(r=>{if(r.version===U.version){U.notes=r.notes;drawUpd()}}).catch(()=>{})}
+  drawUpd();
+}
+function updMsg(){
+  if(U.state==="progress")return "Downloading version "+U.version+"… "+(U.detail||0)+"%";
+  if(U.state==="installing")return "Opening the installer…";
+  if(U.state==="restarting")return "Restarting to update…";
+  if(U.state==="permission")return "Allow “Install unknown apps” for Follow-Up Board, then come back.";
+  if(U.state==="blocked")return "The update needs permission to install. Tap Update app to try again.";
+  if(U.state==="error"&&U.detail)return "Update failed: "+U.detail+". Tap Update app to try again.";
+  return "";
+}
+function drawUpd(){
+  const ready=updReady(), busy=updBusy(), msg=updMsg(), go=PC?"Restart to update":"Update app";
+  $("#upd").hidden=!ready; $("#upd-text").textContent=msg||"Version "+U.version+" is ready."; $("#upd-go").textContent=busy?"Updating…":go; $("#upd-go").disabled=busy;
+  const status=msg||(U.checking?"Checking for updates…":U.err?"Couldn't check for updates ("+U.err+").":ready?"Version "+U.version+" is ready to install.":U.state==="off"?"This copy doesn't update itself.":U.version?"Up to date.":"");
+  $("#set-app").hidden=!(PHONE||PC);
+  $("#set-version").textContent="This "+(PHONE?"phone":"PC")+" has version "+(appVersion()||"?")+". "+status;
+  const news=(ready||busy)&&U.notes; $("#upd-notes").hidden=!news; $("#upd-notes-text").textContent=news||"";
+  const b=$("#upd-check"); b.textContent=busy?"Updating…":ready?go:"Check for updates"; b.classList.toggle("primary",ready); b.disabled=busy||U.checking; b.hidden=U.state==="off";
+}
+$("#upd-go").addEventListener("click",startUpdate);
+$("#upd-check").addEventListener("click",()=>updReady()?startUpdate():checkUpdate(true));
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState!=="visible")return;
+  if(U.state==="installing"){U.state="";drawUpd()} // back from the installer without updating
+  checkUpdate(false);
+});
+window.addEventListener("online",()=>checkUpdate(false));
 function appVersion(){
   try{ if(window.AndroidBridge) return JSON.parse(window.AndroidBridge.getConfig()||"{}").version||""; }catch(_){}
   return (window.desktop&&window.desktop.version)||"";
 }
-const _openSettings=openSettings;
-openSettings=function(first){ _openSettings(first); const v=appVersion(); $("#set-version").textContent=v?"App version "+v:""; };
-if(window.desktop&&window.desktop.onUpdate) window.desktop.onUpdate(info=>window.__updateAvailable(info));
-if(window.AndroidBridge&&window.AndroidBridge.checkUpdate) setTimeout(()=>{try{window.AndroidBridge.checkUpdate()}catch(_){}},3000);
+drawUpd();
+if(PC){PC.onUpdate(pcUpdate);U.checkedAt=Date.now();PC.updateState().then(s=>s&&s.state&&pcUpdate(s)).catch(()=>{})} // the Windows app checks at start by itself
+else setTimeout(()=>checkUpdate(false),3000);
 
 // --- boot ---
 render();

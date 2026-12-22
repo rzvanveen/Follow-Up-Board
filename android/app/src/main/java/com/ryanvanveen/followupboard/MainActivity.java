@@ -13,6 +13,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.view.Window;
 import android.webkit.JavascriptInterface;
@@ -21,11 +22,17 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.core.content.FileProvider;
+
 import org.json.JSONObject;
+
+import java.io.File;
 
 /** The board itself: the same page as the desktop app, shown full-screen. */
 public class MainActivity extends Activity {
     private WebView web;
+    private String pendingUpdate; // waiting for "Install unknown apps" to be allowed (main thread only)
+    private boolean downloading;  // main thread only
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -118,6 +125,63 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (web != null) web.evaluateJavascript("window.fubSync&&fubSync.pull()", null);
+        if (pendingUpdate != null) { // back from the "Install unknown apps" screen
+            String url = pendingUpdate;
+            pendingUpdate = null;
+            if (getPackageManager().canRequestPackageInstalls()) downloadAndInstall(url);
+            else report("blocked", "");
+        }
+    }
+
+    /** Tells the page how the update is going. */
+    private void report(String state, String detail) {
+        js("window.__updateStatus&&window.__updateStatus(" + JSONObject.quote(state) + "," + JSONObject.quote(detail) + ")");
+    }
+
+    private void startUpdate(String url) {
+        if (downloading) return;
+        if (url == null || !url.startsWith("https://github.com/" + BuildConfig.GH_REPO + "/releases/download/")) {
+            report("error", "not an update address");
+            return;
+        }
+        if (getPackageManager().canRequestPackageInstalls()) { downloadAndInstall(url); return; }
+        // Android asks once whether this app may install updates.
+        pendingUpdate = url;
+        report("permission", "");
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            pendingUpdate = null;
+            report("error", "couldn't open the permission screen");
+        }
+    }
+
+    private void downloadAndInstall(String url) {
+        downloading = true;
+        report("progress", "0");
+        new Thread(() -> {
+            try {
+                File dir = new File(getCacheDir(), "updates");
+                dir.mkdirs();
+                File apk = new File(dir, "Follow-Up-Board.apk");
+                Http.download(url, apk, pct -> report("progress", String.valueOf(pct)));
+                report("installing", "");
+                Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".updates", apk);
+                Intent install = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                runOnUiThread(() -> {
+                    try { startActivity(install); }
+                    catch (ActivityNotFoundException e) { report("error", "couldn't open the installer"); }
+                });
+            } catch (java.net.UnknownHostException e) {
+                report("error", "no connection");
+            } catch (Exception e) {
+                report("error", e.getMessage() == null ? "download failed" : e.getMessage());
+            } finally {
+                runOnUiThread(() -> downloading = false);
+            }
+        }).start();
     }
 
     @Override
@@ -173,32 +237,9 @@ public class MainActivity extends Activity {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (ActivityNotFoundException ignored) { }
         }
 
-        /** Looks at the repository's latest GitHub release and tells the page if it's newer than this app. */
+        /** Downloads a new version from this app's GitHub releases and opens Android's installer. */
         @JavascriptInterface
-        public void checkUpdate() {
-            final String repo = BuildConfig.GH_REPO;
-            if (repo == null || repo.isEmpty()) return;
-            new Thread(() -> {
-                try {
-                    Http.Result r = Http.request("GET", "https://api.github.com/repos/" + repo + "/releases/latest", null);
-                    if (r.status != 200) return;
-                    JSONObject rel = new JSONObject(r.body);
-                    String tag = rel.optString("tag_name", "");
-                    int latest = Integer.parseInt(tag.replaceAll(".*\\.", "").replaceAll("[^0-9]", "").isEmpty() ? "0" : tag.replaceAll(".*\\.", "").replaceAll("[^0-9]", ""));
-                    if (latest <= BuildConfig.VERSION_CODE) return;
-                    org.json.JSONArray assets = rel.optJSONArray("assets");
-                    String apk = rel.optString("html_url", "");
-                    if (assets != null) for (int i = 0; i < assets.length(); i++) {
-                        JSONObject a = assets.getJSONObject(i);
-                        if (a.optString("name").endsWith(".apk")) apk = a.optString("browser_download_url", apk);
-                    }
-                    JSONObject info = new JSONObject();
-                    info.put("version", tag.replaceFirst("^v", ""));
-                    info.put("url", apk);
-                    js("window.__updateAvailable&&window.__updateAvailable(" + info + ")");
-                } catch (Exception ignored) { }
-            }).start();
-        }
+        public void installUpdate(String url) { runOnUiThread(() -> startUpdate(url)); }
 
         @JavascriptInterface
         public void http(final String id, final String method, final String url, final String body) {
