@@ -5,5 +5,6 @@ contextBridge.exposeInMainWorld("desktop", {
   focus: () => ipcRenderer.send("win:focus"),
   version: ipcRenderer.sendSync("app:version"),
   onUpdate: (cb) => ipcRenderer.on("update:ready", (_e, info) => cb(info)),
+  setTheme: (choice) => ipcRenderer.send("theme:set", choice),
   installUpdate: () => ipcRenderer.send("update:install"),
 });

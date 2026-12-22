@@ -8,9 +8,13 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.view.Window;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -25,9 +29,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(isDark() ? R.style.AppThemeDark : R.style.AppTheme);
         super.onCreate(savedInstanceState);
         web = new WebView(this);
         setContentView(web);
+        applyTheme();
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -58,6 +64,39 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
         Alarms.scheduleAll(this);
+    }
+
+    private boolean systemDark() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private boolean isDark() {
+        String t = Prefs.theme(this);
+        return "dark".equals(t) || ("auto".equals(t) && systemDark());
+    }
+
+    /** Colours everything around the page (status bar, background, dropdowns) to match the board. */
+    private void applyTheme() {
+        boolean dark = isDark();
+        int style = dark ? R.style.AppThemeDark : R.style.AppTheme;
+        int bg = getColor(dark ? R.color.bg_dark : R.color.bg);
+        setTheme(style);
+        web.setBackgroundColor(bg);
+        Window w = getWindow();
+        w.setBackgroundDrawable(new ColorDrawable(bg));
+        w.setStatusBarColor(bg);
+        w.setNavigationBarColor(bg);
+        View d = w.getDecorView();
+        int flags = d.getSystemUiVisibility();
+        d.setSystemUiVisibility(dark ? flags & ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR : flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setSplashScreenTheme(style); // next start opens in the same colour
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        applyTheme();
+        js("window.__deviceThemeChanged&&window.__deviceThemeChanged()");
     }
 
     @Override
@@ -107,6 +146,15 @@ public class MainActivity extends Activity {
         public void saveNotify(String json) {
             Prefs.saveNotify(MainActivity.this, json);
             Alarms.scheduleAll(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean systemDark() { return MainActivity.this.systemDark(); }
+
+        @JavascriptInterface
+        public void setTheme(String choice) {
+            Prefs.saveTheme(MainActivity.this, choice);
+            runOnUiThread(MainActivity.this::applyTheme);
         }
 
         @JavascriptInterface

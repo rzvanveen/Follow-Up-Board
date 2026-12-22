@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, Menu, net, clipboard } = require("electron");
+const { app, BrowserWindow, ipcMain, shell, Menu, net, clipboard, nativeTheme } = require("electron");
 const path = require("path");
 const fs = require("fs");
 let autoUpdater = null;
@@ -9,6 +9,7 @@ app.setAppUserModelId("com.ryanvanveen.followupboard");
 
 const dataDir = () => app.getPath("userData"); // %APPDATA%\Follow-Up Board
 const windowFile = () => path.join(dataDir(), "window.json");
+const themeFile = () => path.join(dataDir(), "theme.json");
 const readJSON = (f, fb) => { try { return JSON.parse(fs.readFileSync(f, "utf8")); } catch { return fb; } };
 
 // Requests to the Google Sheet go through here, so the page never hits browser cross-site limits.
@@ -47,15 +48,26 @@ function startUpdates() {
 }
 
 let win;
+
+// Light / Dark / Match device, chosen in the page's Settings. Kept here too, so the window opens in the right colour.
+const useTheme = (choice) => { nativeTheme.themeSource = choice === "light" || choice === "dark" ? choice : "system"; };
+const windowColor = () => (nativeTheme.shouldUseDarkColors ? "#12161c" : "#eef1f4");
+ipcMain.on("theme:set", (_e, choice) => {
+  useTheme(choice);
+  try { fs.mkdirSync(dataDir(), { recursive: true }); fs.writeFileSync(themeFile(), JSON.stringify({ choice })); } catch {}
+});
+nativeTheme.on("updated", () => { if (win && !win.isDestroyed()) win.setBackgroundColor(windowColor()); });
+
 ipcMain.on("win:focus", () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
 
 function createWindow() {
+  useTheme(readJSON(themeFile(), {}).choice);
   const b = readJSON(windowFile(), { width: 1400, height: 900 });
   win = new BrowserWindow({
     width: b.width, height: b.height, x: b.x, y: b.y,
     minWidth: 420, minHeight: 500,
     title: "Follow-Up Board",
-    backgroundColor: "#eef1f4",
+    backgroundColor: windowColor(),
     autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, spellcheck: true },
   });

@@ -17,6 +17,10 @@ final class Prefs {
     static String morning(Context c) { return sp(c).getString("morning", "08:00"); }
     static String reminder(Context c) { return sp(c).getString("reminder", "13:00"); }
 
+    /** "light", "dark" or "auto" (match the phone). */
+    static String theme(Context c) { return sp(c).getString("theme", "light"); }
+    static void saveTheme(Context c, String theme) { sp(c).edit().putString("theme", theme).apply(); }
+
     static void saveConn(Context c, String json) {
         try {
             JSONObject o = new JSONObject(json);

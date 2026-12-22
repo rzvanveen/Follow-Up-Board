@@ -6,9 +6,32 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src https:; img-src 'self' data:">
 <meta name="theme-color" content="#eef1f4">
 <title>Follow-Up Board</title>
+<script>
+// Light or dark, chosen per device in Settings. Runs before anything is drawn, so there's no flash of the wrong colours.
+(function(){
+  const KEY="fub.theme", A=window.AndroidBridge, D=window.desktop, mq=window.matchMedia("(prefers-color-scheme:dark)");
+  // Until a choice is made: the phone app stays light and the PC follows Windows, as they did before this setting existed.
+  let choice=A?"light":"auto";
+  try{const v=localStorage.getItem(KEY);if(v==="light"||v==="dark"||v==="auto")choice=v}catch(_){}
+  const deviceDark=()=>A&&A.systemDark?!!A.systemDark():mq.matches;
+  function apply(){
+    const dark=choice==="dark"||(choice==="auto"&&deviceDark());
+    document.documentElement.dataset.theme=dark?"dark":"light";
+    document.querySelector('meta[name="theme-color"]').content=dark?"#12161c":"#eef1f4";
+  }
+  function tellApp(){ // window background, title bar and status bar
+    try{if(A&&A.setTheme)A.setTheme(choice);else if(D&&D.setTheme)D.setTheme(choice)}catch(_){}
+  }
+  window.fubTheme={get choice(){return choice},set(c){choice=c;try{localStorage.setItem(KEY,c)}catch(_){}apply();tellApp()}};
+  window.__deviceThemeChanged=apply;
+  mq.addEventListener("change",apply);
+  apply(); tellApp();
+})();
+</script>
 <style>
 /* Layout: sticky toolbar + summary, then a horizon board (5 columns) or a per-person 1:1 view. Cards read like shop work-order tags. */
 :root{
+  color-scheme:light;
   --bg:#eef1f4; --panel:#e3e8ee; --card:#ffffff; --line:#d3dae2; --ink:#18202a; --muted:#5d6977;
   --accent:#1f5fbf; --accent-ink:#ffffff; --accent-soft:#dfe9f8;
   --overdue:#c23a2b; --overdue-soft:#fbe5e1; --due:#a86400; --due-soft:#fdf0d8; --ok:#2f7d4f; --ok-soft:#e0f1e6;
@@ -22,17 +45,7 @@
   --body:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:"Cascadia Mono","Cascadia Code",Consolas,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
 }
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
-  --bg:#12161c; --panel:#191f27; --card:#1f2630; --line:#2c3541; --ink:#e6ebf1; --muted:#95a1b0;
-  --accent:#6ea2f2; --accent-ink:#0d1420; --accent-soft:#1d2b42;
-  --overdue:#f0806f; --overdue-soft:#3a2120; --due:#e9b25a; --due-soft:#36291a; --ok:#6fcb93; --ok-soft:#1b3125;
-  --wip:#b79bf0; --wip-soft:#2c2342;
-  --glow-red:#ff5a45; --glow-blue:#5aa8ff; --nodate-soft:#1a2b45;
-  --p1:#f0806f; --p2:#e9b25a; --p3:#6ea2f2; --p4:#95a1b0; --p5:#b79bf0;
-  --tile-s:28%; --tile-l:17%; --tile-b:27%;
-  --chip-s:55%; --chip-l:72%; --chip-bg-l:20%;
-  --shadow:0 1px 2px rgba(0,0,0,.3);
-  color-scheme:dark}}
+/* The script in <head> always sets data-theme to light or dark, so this is the only dark palette. */
 :root[data-theme="dark"]{
   --bg:#12161c; --panel:#191f27; --card:#1f2630; --line:#2c3541; --ink:#e6ebf1; --muted:#95a1b0;
   --accent:#6ea2f2; --accent-ink:#0d1420; --accent-soft:#1d2b42;
@@ -43,6 +56,7 @@
   --tile-s:28%; --tile-l:17%; --tile-b:27%;
   --chip-s:55%; --chip-l:72%; --chip-bg-l:20%;
   --shadow:0 1px 2px rgba(0,0,0,.3);
+  --dim-count:.9; --dim-tools:.85; --dim-off:.8; --dim-done:.8;
   color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -109,7 +123,7 @@ a.lnk{color:var(--accent);text-decoration:underline;cursor:pointer;overflow-wrap
 .people{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:16px}
 .people .lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-right:4px}
 .pchip{--h:210;display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;background:hsl(var(--h) var(--chip-s) var(--chip-bg-l));color:hsl(var(--h) var(--chip-s) var(--chip-l));border-radius:6px;padding:3px 8px;font-family:var(--mono);font-weight:600;font-size:12px}
-.pchip .n{opacity:.7;font-size:11px}
+.pchip .n{opacity:var(--dim-count,.7);font-size:11px}
 .pchip[aria-pressed="true"]{border-color:currentColor}
 button.pchip{cursor:pointer}
 .clear{border:0;background:none;color:var(--accent);font-weight:600;font-size:13px}
@@ -147,7 +161,7 @@ button.pchip{cursor:pointer}
 .col h2 .hd{display:flex;align-items:center;gap:8px;min-width:0;text-transform:none;letter-spacing:0}
 .col h2 .hd .pchip{font-size:12px;padding:2px 7px}
 .tiles .col h2{margin:0 2px 2px}
-.tiles .col h2 .tools{gap:0;opacity:.55}
+.tiles .col h2 .tools{gap:0;opacity:var(--dim-tools,.55)}
 .tiles .col:hover h2 .tools,.tiles .col:focus-within h2 .tools{opacity:1}
 .tiles .col h2 .mv{font-size:11px;padding:1px 4px}
 .tiles .col h2 .grip{font-size:13px}
@@ -213,7 +227,7 @@ button.pchip{cursor:pointer}
 .check-line input{width:18px;height:18px}
 .card.is-overdue{}
 .card.is-today{}
-.card.done{opacity:.6}
+.card.done{opacity:var(--dim-done,.6)}
 .card.done .title{text-decoration:line-through}
 .card .row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .card .title{font-weight:600;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -258,7 +272,7 @@ button.pchip{cursor:pointer}
 .opts{display:flex;flex-wrap:wrap;gap:6px}
 .opt{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:5px 10px;font-weight:600;font-size:13px}
 .opt[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-.drawer .pchip{cursor:pointer;opacity:.55}
+.drawer .pchip{cursor:pointer;opacity:var(--dim-off,.55)}
 .drawer .pchip[aria-pressed="true"]{opacity:1}
 .newp{display:flex;gap:6px}
 .newp input{width:90px!important;font-family:var(--mono)}
@@ -387,6 +401,13 @@ button.pchip{cursor:pointer}
     <div class="field"><label for="set-url">Web app URL (ends in /exec)</label><input id="set-url" type="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" spellcheck="false"></div>
     <div class="field"><label for="set-key">Access key</label><input id="set-key" type="text" placeholder="40 letters and numbers" autocomplete="off" spellcheck="false"></div>
     <div class="meta-line" id="set-conn-msg"></div>
+    <div class="field"><span class="l" id="set-theme-l">Appearance</span>
+      <div class="opts" id="set-theme" role="group" aria-labelledby="set-theme-l">
+        <button type="button" class="opt" data-theme-opt="light">Light</button>
+        <button type="button" class="opt" data-theme-opt="dark">Dark</button>
+        <button type="button" class="opt" data-theme-opt="auto">Match device</button>
+      </div>
+      <div class="meta-line">Changes right away, on this device only.</div></div>
     <div id="set-notify">
       <h3 style="margin:10px 0 8px">Notifications</h3>
       <label class="check-line"><input type="checkbox" id="set-on"> Notify me Monday to Friday</label>
@@ -1241,7 +1262,7 @@ function openGroup(k){
   $("#g-name").value=ge.name; drawGroup(); $("#gscrim").hidden=false; setTimeout(()=>$("#g-name").focus(),30);
 }
 function drawGroup(){
-  $("#g-members").innerHTML=allPeople().map(p=>`<button type="button" class="pchip" style="--h:${hue(p.initials)};cursor:pointer;opacity:${ge.members.includes(p.initials)?1:.5}" data-gm="${esc(p.initials)}" aria-pressed="${ge.members.includes(p.initials)}">${esc(p.initials)}</button>`).join("");
+  $("#g-members").innerHTML=allPeople().map(p=>`<button type="button" class="pchip" style="--h:${hue(p.initials)};cursor:pointer;opacity:${ge.members.includes(p.initials)?1:"var(--dim-off,.5)"}" data-gm="${esc(p.initials)}" aria-pressed="${ge.members.includes(p.initials)}">${esc(p.initials)}</button>`).join("");
 }
 const closeGroup=()=>{$("#gscrim").hidden=true;ge=null};
 $("#gscrim").addEventListener("click",e=>{
@@ -1317,6 +1338,9 @@ function openSettings(first){
   $("#setscrim").hidden=false; setTimeout(()=>(first?$("#set-url"):$("#set-save")).focus(),30);
 }
 const closeSettings=()=>{$("#setscrim").hidden=true};
+const drawTheme=()=>$("#set-theme").querySelectorAll("[data-theme-opt]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.themeOpt===window.fubTheme.choice));
+$("#set-theme").addEventListener("click",e=>{const b=e.target.closest("[data-theme-opt]");if(b){window.fubTheme.set(b.dataset.themeOpt);drawTheme()}});
+drawTheme();
 $("#settings-btn").addEventListener("click",()=>openSettings(false));
 $("#banner-fix").addEventListener("click",()=>openSettings(!window.fubSync.conn));
 $("#set-cancel").addEventListener("click",closeSettings);
