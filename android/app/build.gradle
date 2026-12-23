@@ -20,12 +20,15 @@ android {
     }
 
     signingConfigs {
-        // A fixed signing key, so each new build installs over the old one.
+        // The key is kept outside the repository: the build gets it from GitHub's secrets.
         release {
-            storeFile file('followupboard.keystore')
-            storePassword 'followupboard'
-            keyAlias 'followupboard'
-            keyPassword 'followupboard'
+            if (System.getenv("FUB_KEYSTORE")) {
+                storeFile file(System.getenv("FUB_KEYSTORE"))
+                storeType 'PKCS12'
+                storePassword System.getenv("FUB_KEYSTORE_PASSWORD")
+                keyAlias 'followupboard'
+                keyPassword System.getenv("FUB_KEYSTORE_PASSWORD")
+            }
         }
     }
 
@@ -44,6 +47,13 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Never make a release without the key.
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name == 'packageRelease' } && !(System.getenv("FUB_KEYSTORE") && System.getenv("FUB_KEYSTORE_PASSWORD"))) {
+        throw new GradleException("The signing key is missing: set FUB_KEYSTORE and FUB_KEYSTORE_PASSWORD.")
     }
 }
 

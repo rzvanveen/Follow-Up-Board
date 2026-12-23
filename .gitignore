@@ -1,0 +1,6 @@
+# Signing keys never go in the repository
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.dpapi

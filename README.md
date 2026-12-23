@@ -31,7 +31,7 @@ You'll paste the URL and the key into each app once.
 
 ### 2. GitHub builds the apps
 
-1. Create a new **private** repository on GitHub.
+1. Create a new repository on GitHub. It has to be public for the apps to find updates. Then add the two signing secrets described under Notes.
 2. Click **Add file > Upload files** and drag in everything in this folder, including the `.github` folder. Commit.
 3. Open the **Actions** tab and wait for "Build apps" to finish (about 5–8 minutes).
 4. Open **Releases** on the right side of the repository page. The newest build has two downloads:
@@ -62,4 +62,5 @@ If `Code.gs` changes, paste the new version into Apps Script. Then use **Deploy 
 
 - Your items live in the Google Sheet, in plain tabs you can read. Avoid editing the `id` column by hand.
 - Anyone with both the URL and the key can reach your board. If you need to lock old copies out, use **Make a new access key** in the sheet menu and enter the new key in each app.
-- The Android signing key (`android/app/followupboard.keystore`) is in the repository so that each new build installs over the last one. Keep the repository private.
+- The Android signing key is not in the repository. The build reads it from two GitHub Actions secrets, `FUB_KEYSTORE_B64` and `FUB_KEYSTORE_PASSWORD`, and stops if either is missing or the key isn't the expected one. Keep a backup of the key file and its password: without them, the phone app has to be uninstalled and reinstalled.
+- The repository has to stay public for the apps to find updates. Never commit keys, the web app URL or the access key.

@@ -13,6 +13,9 @@ jobs:
   android:
     name: Android app
     runs-on: ubuntu-latest
+    env:
+      # Fingerprint of the signing certificate (public). A build signed with any other key is refused.
+      SIGNING_CERT_SHA256: "a2a2bbcabb186618a3be87cc611432094cb5cdd072b2a7e4d379ecbb9f473a69"
     steps:
       - uses: actions/checkout@v4
 
@@ -20,6 +23,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Unpack the signing key
+        env:
+          FUB_KEYSTORE_B64: ${{ secrets.FUB_KEYSTORE_B64 }}
+          FUB_KEYSTORE_PASSWORD: ${{ secrets.FUB_KEYSTORE_PASSWORD }}
+        run: |
+          for n in FUB_KEYSTORE_B64 FUB_KEYSTORE_PASSWORD; do
+            if [ -z "${!n}" ]; then echo "::error::The secret $n is missing. Add it under Settings > Secrets and variables > Actions."; exit 1; fi
+          done
+          if ! printf '%s' "$FUB_KEYSTORE_B64" | base64 -di > "$RUNNER_TEMP/release.p12"; then echo "::error::The secret FUB_KEYSTORE_B64 was not pasted completely."; exit 1; fi
+          got=$(keytool -exportcert -storetype PKCS12 -keystore "$RUNNER_TEMP/release.p12" -alias followupboard -storepass:env FUB_KEYSTORE_PASSWORD 2>/dev/null | sha256sum | cut -d' ' -f1)
+          if [ "$got" != "$SIGNING_CERT_SHA256" ]; then echo "::error::The key or password in the secrets is not the expected one."; exit 1; fi
+          echo "FUB_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -33,10 +49,17 @@ jobs:
       - name: Build
         env:
           BUILD_NUMBER: ${{ github.run_number }}
+          FUB_KEYSTORE_PASSWORD: ${{ secrets.FUB_KEYSTORE_PASSWORD }}
         run: gradle -p android :app:assembleRelease --no-daemon
 
-      - name: Name the file
-        run: cp android/app/build/outputs/apk/release/app-release.apk Follow-Up-Board.apk
+      - name: Name the file and check who signed it
+        run: |
+          rm -f "$RUNNER_TEMP/release.p12"
+          cp android/app/build/outputs/apk/release/app-release.apk Follow-Up-Board.apk
+          signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          got=$("$signer" verify --print-certs Follow-Up-Board.apk | sed -n 's/.*certificate SHA-256 digest: //p' | sort -u)
+          echo "Signed by: $got"
+          if [ "$got" != "$SIGNING_CERT_SHA256" ]; then echo "::error::The app was not signed with the expected key."; exit 1; fi
 
       - uses: actions/upload-artifact@v4
         with:
